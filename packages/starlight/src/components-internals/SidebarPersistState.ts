@@ -8,23 +8,30 @@ const storageKey = 'sl-sidebar-state';
 /** The shape used to persist sidebar state across a user’s session. */
 interface SidebarState {
 	hash: string;
-	open: Array<boolean | null>;
+	open: Record<string, boolean>;
 	scroll: number;
 }
 
 /**
  * Get the current sidebar state.
  *
- * The `open` state is loaded from session storage when the sidebar hashes match, while `scroll`
- * and `hash` are read from the current page.
+ * The `open` state is keyed by stable sidebar group keys and loaded from session storage when the
+ * sidebar hashes match, while `scroll` and `hash` are read from the current page.
  */
 const getState = (): SidebarState => {
-	let open: SidebarState['open'] = [];
+	let open: SidebarState['open'] = {};
 	const hash = target?.dataset.hash || '';
 	try {
 		const rawStoredState = sessionStorage.getItem(storageKey);
 		const storedState = JSON.parse(rawStoredState || '{}') as SidebarState;
-		if (Array.isArray(storedState.open) && storedState.hash === hash) open = storedState.open;
+		if (
+			storedState.open &&
+			typeof storedState.open === 'object' &&
+			!Array.isArray(storedState.open) &&
+			storedState.hash === hash
+		) {
+			open = storedState.open;
+		}
 	} catch {}
 	return {
 		hash,
@@ -44,9 +51,9 @@ const storeState = (state: SidebarState): void => {
 const updateState = (): void => storeState(getState());
 
 /** Updates sidebar state in session storage to include a new value for a specific `<details>` element. */
-const setToggleState = (open: boolean, detailsIndex: number): void => {
+const setToggleState = (open: boolean, groupKey: string): void => {
 	const state = getState();
-	state.open[detailsIndex] = open;
+	state.open[groupKey] = open;
 	storeState(state);
 };
 
@@ -58,9 +65,9 @@ target?.addEventListener('click', (event) => {
 	const toggledDetails = event.target.closest('summary')?.closest('details');
 	if (!toggledDetails) return;
 	const restoreElement = toggledDetails.querySelector<HTMLElement>('sl-sidebar-restore');
-	const index = parseInt(restoreElement?.dataset.index || '');
-	if (isNaN(index)) return;
-	setToggleState(!toggledDetails.open, index);
+	const groupKey = restoreElement?.dataset.groupKey;
+	if (!groupKey) return;
+	setToggleState(!toggledDetails.open, groupKey);
 });
 
 // Store sidebar state before navigating. These will also store it on tab blur etc.,

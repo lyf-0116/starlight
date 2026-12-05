@@ -42,7 +42,7 @@ const { sublist, nested } = Astro.props;
 					</span>
 					<Icon name="right-caret" class="caret" size="1.25rem" />
 				</summary>
-				<SidebarRestorePoint />
+				<SidebarRestorePoint groupKey={entry.key} />
 				<Astro.self sublist={entry.entries} nested />
 			</details>
 		)}

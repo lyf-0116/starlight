@@ -37,6 +37,11 @@ export interface SidebarManualGroup {
 	entries: (SidebarLink | SidebarGroup)[];
 	collapsed: boolean;
 	badge: Badge | undefined;
+	/**
+	 * Stable key derived from the group’s position in the sidebar config.
+	 * Only present on per-page sidebar views, not on the shared cached intermediate sidebar.
+	 */
+	key?: string;
 }
 
 export interface SidebarAutoGroup extends SidebarManualGroup {

@@ -74,6 +74,7 @@ describe('getSidebar', () => {
 			        "type": "link",
 			      },
 			    ],
+			    "key": "/guides/authoring-content",
 			    "label": "guides",
 			    "type": "group",
 			  },

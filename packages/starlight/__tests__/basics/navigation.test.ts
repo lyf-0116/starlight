@@ -65,6 +65,7 @@ describe('getSidebar', () => {
 			        "type": "link",
 			      },
 			    ],
+			    "key": "/getting-started/intro",
 			    "label": "Getting Started",
 			    "type": "group",
 			  },
@@ -98,6 +99,7 @@ describe('getSidebar', () => {
 			        "type": "link",
 			      },
 			    ],
+			    "key": "/guides/authoring-content",
 			    "label": "guides",
 			    "type": "group",
 			  },
@@ -169,6 +171,82 @@ describe('getSidebar', () => {
 		expect(getLocaleRoutes).toHaveBeenCalledOnce();
 
 		getLocaleRoutes.mockRestore();
+	});
+
+	test('only ever marks a single entry current across consecutive pages', () => {
+		for (const pathname of ['/', '/environmental-impact/', '/guides/authoring-content/']) {
+			const currentEntries = flattenSidebar(getSidebar(pathname, undefined)).filter(
+				(entry) => entry.isCurrent
+			);
+			expect(currentEntries).toHaveLength(1);
+			expect(currentEntries[0]?.href).toBe(pathname);
+		}
+	});
+
+	test('does not write per-page current state back to the shared cached sidebar', () => {
+		// The first call populates the shared intermediate sidebar cache for this locale.
+		const firstPage = getSidebar('/environmental-impact/', undefined);
+		expect(flattenSidebar(firstPage).filter((entry) => entry.isCurrent)).toHaveLength(1);
+		// A subsequent page gets a fresh view and must not keep the previous page’s current flag.
+		const secondPage = getSidebar('/guides/authoring-content/', undefined);
+		const secondPageCurrent = flattenSidebar(secondPage).filter((entry) => entry.isCurrent);
+		expect(secondPageCurrent).toHaveLength(1);
+		expect(secondPageCurrent[0]?.href).toBe('/guides/authoring-content/');
+		// Mutating the returned view must not affect the view returned for another page.
+		if (secondPage[0]?.type === 'link') secondPage[0].label = 'Mutated';
+		const thirdPage = getSidebar('/', undefined);
+		expect(thirdPage[0]?.type === 'link' && thirdPage[0].label).not.toBe('Mutated');
+	});
+
+	test('derives stable, unique group keys from the config path', () => {
+		const collectKeys = (entries: ReturnType<typeof getSidebar>): string[] =>
+			entries.flatMap((entry) =>
+				entry.type === 'group' ? [entry.key ?? '', ...collectKeys(entry.entries)] : []
+			);
+
+		const firstPageKeys = collectKeys(getSidebar('/', undefined));
+		const secondPageKeys = collectKeys(getSidebar('/environmental-impact/', undefined));
+
+		// Keys are present on every group.
+		expect(firstPageKeys.every(Boolean)).toBe(true);
+		// Keys are unique within a sidebar, including same-named groups in different branches.
+		expect(new Set(firstPageKeys).size).toBe(firstPageKeys.length);
+		// Keys are stable across pages, so persisted state can be restored by key.
+		expect(secondPageKeys).toEqual(firstPageKeys);
+	});
+
+	test('gives same-named groups in different config branches distinct keys', () => {
+		const sidebar = getSidebarFromConfig(
+			[
+				{
+					label: 'Resources',
+					translations: {},
+					items: [
+						{ label: 'Plugins', translations: {}, link: '/plugins' },
+						{
+							label: 'Guides',
+							translations: {},
+							items: [{ label: 'Start', translations: {}, link: '/guides/start' }],
+						},
+					],
+				},
+				{
+					label: 'Resources',
+					translations: {},
+					items: [{ label: 'Themes', translations: {}, link: '/themes' }],
+				},
+			],
+			'/plugins',
+			undefined
+		);
+		const groups = sidebar.filter((entry) => entry.type === 'group');
+		expect(groups).toHaveLength(2);
+		expect(groups[0]?.type === 'group' && groups[1]?.type === 'group').toBe(true);
+		if (groups[0]?.type !== 'group' || groups[1]?.type !== 'group') return;
+		expect(groups[0].key).not.toBe(groups[1].key);
+		// The nested same-position group also gets its own namespaced key.
+		const nestedGroup = groups[0].entries.find((entry) => entry.type === 'group');
+		expect(nestedGroup?.type === 'group' && nestedGroup.key?.startsWith(groups[0].key!)).toBe(true);
 	});
 });
 

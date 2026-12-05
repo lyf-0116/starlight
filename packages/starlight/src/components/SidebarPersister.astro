@@ -46,9 +46,11 @@ declare global {
 					class SidebarRestore extends HTMLElement {
 						connectedCallback() {
 							try {
-								const idx = parseInt(this.dataset.index || '');
 								const details = this.closest('details');
-								if (details && typeof state.open[idx] === 'boolean') details.open = state.open[idx];
+								const key = this.dataset.groupKey;
+								if (details && key && typeof state.open[key] === 'boolean') {
+									details.open = state.open[key];
+								}
 							} catch {}
 						}
 					}

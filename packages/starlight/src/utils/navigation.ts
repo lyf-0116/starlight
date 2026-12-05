@@ -1,4 +1,5 @@
 import { AstroError } from 'astro/errors';
+import { klona } from 'klona/lite';
 import project from 'virtual:starlight/project-context';
 import config from 'virtual:starlight/user-config';
 import type { Badge, I18nBadge, I18nBadgeConfig } from '../schemas/badge';
@@ -366,18 +367,11 @@ function sidebarFromDir(
 
 /**
  * Intermediate sidebar represents sidebar entries generated from the user config for a specific
- * locale. These representations are cached per locale to avoid regenerating them for each page.
- * When generating the final sidebar for a page, the current page entry in the sidebar is marked
- * with `isCurrent` and cached. Subsequent runs then reset the previous current entry before marking
- * the new current page.
- *
- * Sidebars, like all route data, are deep cloned before the data is passed to users for mutation,
- * so optimising with a single mutable object per locale is safe.
- *
- * @see getSidebarFromIntermediateSidebar
+ * locale. These representations are cached per locale to avoid regenerating them for each page and
+ * are treated as read-only: per-page data such as the `isCurrent` flag is never written back to
+ * them. Each page instead receives a fresh, deep-cloned view produced by `getSidebarView()`.
  */
 const intermediateSidebars = new Map<string | undefined, SidebarEntry[]>();
-const lastCurrentEntryByLocale = new Map<string | undefined, SidebarLink>();
 
 /** Get the sidebar for the current page using the global config. */
 export function getSidebar(pathname: string, locale: string | undefined): SidebarEntry[] {
@@ -386,8 +380,7 @@ export function getSidebar(pathname: string, locale: string | undefined): Sideba
 		intermediateSidebar = getIntermediateSidebarFromConfig(config.sidebar, locale);
 		intermediateSidebars.set(locale, intermediateSidebar);
 	}
-	setIntermediateSidebarCurrentEntry(intermediateSidebar, pathname, locale);
-	return intermediateSidebar;
+	return getSidebarView(intermediateSidebar, pathname);
 }
 
 /** Get the sidebar for the current page using the specified sidebar config. */
@@ -396,10 +389,7 @@ export function getSidebarFromConfig(
 	pathname: string,
 	locale: string | undefined
 ): SidebarEntry[] {
-	const sidebar = getIntermediateSidebarFromConfig(sidebarConfig, locale);
-	const currentEntry = getSidebarCurrentEntry(sidebar, pathname);
-	if (currentEntry) currentEntry.isCurrent = true;
-	return sidebar;
+	return getSidebarView(getIntermediateSidebarFromConfig(sidebarConfig, locale), pathname);
 }
 
 /** Get the intermediate sidebar for a locale using the specified sidebar config. */
@@ -416,81 +406,59 @@ function getIntermediateSidebarFromConfig(
 	}
 }
 
-/** Marks the current page in an intermediate sidebar. */
-function setIntermediateSidebarCurrentEntry(
-	intermediateSidebar: SidebarEntry[],
-	pathname: string,
-	locale: string | undefined
-): void {
-	// Reset the `isCurrent` flag in this sidebar if it was previously set.
-	const lastCurrentEntry = lastCurrentEntryByLocale.get(locale);
-	if (lastCurrentEntry) {
-		lastCurrentEntry.isCurrent = false;
-	}
-	// Find the new current entry.
-	const entry = getSidebarCurrentEntry(intermediateSidebar, pathname);
-	// Mark it as current and store it to be reset later.
-	if (entry) {
-		entry.isCurrent = true;
-		lastCurrentEntryByLocale.set(locale, entry);
-	}
-}
-
-/** Finds the current page in a sidebar. */
-function getSidebarCurrentEntry(sidebar: SidebarEntry[], pathname: string): SidebarLink | null {
-	let entriesByPath = sidebarEntriesByPath.get(sidebar);
-	if (!entriesByPath) {
-		entriesByPath = new Map();
-		for (const entry of flattenSidebar(sidebar)) {
-			const path = neverPathFormatter(encodeURI(entry.href));
-			if (!entriesByPath.has(path)) entriesByPath.set(path, entry);
-		}
-		sidebarEntriesByPath.set(sidebar, entriesByPath);
-	}
-	return entriesByPath.get(neverPathFormatter(pathname)) ?? null;
-}
-
-const sidebarEntriesByPath = new WeakMap<SidebarEntry[], Map<string, SidebarLink>>();
-
-/** Map sidebar groups to a boolean indicating whether they contain a link to the current page. */
-const currentGroups = new WeakMap<SidebarGroup, boolean>();
-
 /**
- * Iterate through the children of a sidebar group, storing and returning whether or not they
- * contain a link to the current page.
+ * Build the read-only sidebar view for a single page from a shared, read-only intermediate sidebar.
+ *
+ * The intermediate sidebar is deep cloned first so that all per-page mutations — marking the
+ * current link with `isCurrent`, deriving stable group keys, and any later user mutations — never
+ * leak back into the cache shared across pages. The returned view is the single source of truth for
+ * the page: prev/next links, group expansion, and the persistence hash are all derived from it.
  */
-function findCurrentGroups(group: SidebarGroup): boolean {
-	let containsCurrent = false;
-	for (const entry of group.entries) {
-		if (entry.type === 'link') {
-			containsCurrent ||= entry.isCurrent;
-		} else {
-			const entryContainsCurrent = findCurrentGroups(entry);
-			containsCurrent ||= entryContainsCurrent;
-		}
+function getSidebarView(intermediateSidebar: SidebarEntry[], pathname: string): SidebarEntry[] {
+	const sidebar = klona(intermediateSidebar);
+	const currentPath = neverPathFormatter(pathname);
+	for (const entry of flattenSidebar(sidebar)) {
+		entry.isCurrent = neverPathFormatter(encodeURI(entry.href)) === currentPath;
 	}
-	currentGroups.set(group, containsCurrent);
-	return containsCurrent;
+	assignSidebarGroupKeys(sidebar);
+	return sidebar;
+}
+
+/** Separator used between path segments when deriving a sidebar group key. */
+const groupKeySeparator = '>';
+
+/**
+ * Recursively assign each group in a per-page sidebar view a stable `key` derived from its position
+ * in the config tree rather than from a render-order index. Keys are unique within a sidebar and
+ * stay identical across pages, so groups can be looked up by key and persisted state can be restored
+ * regardless of rendering order, including when several groups share the same label.
+ */
+function assignSidebarGroupKeys(entries: SidebarEntry[], parentKey = ''): void {
+	for (const entry of entries) {
+		if (entry.type !== 'group') continue;
+		entry.key = parentKey
+			? `${parentKey}${groupKeySeparator}${groupKeySegment(entry)}`
+			: groupKeySegment(entry);
+		assignSidebarGroupKeys(entry.entries, entry.key);
+	}
+}
+
+/** Derive a single, deterministic segment of a group key from the group’s own config path. */
+function groupKeySegment(group: SidebarGroup): string {
+	const firstLink = flattenSidebar(group.entries)[0];
+	return firstLink ? neverPathFormatter(encodeURI(firstLink.href)) : group.label;
 }
 
 /**
- * Check whether a given sidebar group contains a link to the current page (without recomputing the
- * entire sidebar tree for every call).
+ * Check whether a given sidebar group contains a link to the current page.
  *
- * ⚠️ Results are cached per sidebar group so this helper must only be called with a page’s finalised
- * sidebar data when rendering a component.
- *
- * **Do not use in the following cases:**
- *
- * - Directly on the result of `getSidebar()` — this data is re-used across pages and calling
- *   `sidebarGroupHasCurrent()` could result in incorrect cached data from previous pages.
- *
- * - On `locals.starlightRoute.sidebar` before all user mutations of sidebar data have been
- *   completed — this could result in incorrect cached data that does not reflect subsequent changes
- *   to the sidebar.
+ * This is a pure read over the per-page sidebar view, so it always reflects the current page and
+ * never caches results on the shared intermediate sidebar.
  */
 export function sidebarGroupHasCurrent(group: SidebarGroup): boolean {
-	return currentGroups.get(group) ?? findCurrentGroups(group);
+	return group.entries.some((entry) =>
+		entry.type === 'link' ? entry.isCurrent : sidebarGroupHasCurrent(entry)
+	);
 }
 
 /** Generates a deterministic string based on the content of the passed sidebar. */

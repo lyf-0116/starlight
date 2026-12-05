@@ -46,6 +46,7 @@ describe('getSidebar', () => {
 			        "type": "link",
 			      },
 			    ],
+			    "key": "/guides/project-structure",
 			    "label": "guides",
 			    "type": "group",
 			  },
