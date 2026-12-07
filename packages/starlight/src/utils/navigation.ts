@@ -1,4 +1,5 @@
 import { AstroError } from 'astro/errors';
+import { klona } from 'klona/lite';
 import project from 'virtual:starlight/project-context';
 import config from 'virtual:starlight/user-config';
 import type { Badge, I18nBadge, I18nBadgeConfig } from '../schemas/badge';
@@ -368,11 +369,12 @@ function sidebarFromDir(
  * Intermediate sidebar represents sidebar entries generated from the user config for a specific
  * locale. These representations are cached per locale to avoid regenerating them for each page.
  * When generating the final sidebar for a page, the current page entry in the sidebar is marked
- * with `isCurrent` and cached. Subsequent runs then reset the previous current entry before marking
- * the new current page.
+ * with `isCurrent` on the cached intermediate sidebar and a deep copy is returned to the caller.
+ * Subsequent runs then reset the previous current entry before marking the new current page.
  *
- * Sidebars, like all route data, are deep cloned before the data is passed to users for mutation,
- * so optimising with a single mutable object per locale is safe.
+ * The deep copy is required because the cached intermediate sidebar is shared by all pages of a
+ * locale: with on-demand rendering, concurrent requests for the same locale would otherwise
+ * observe each other’s `isCurrent` mutations before their own route data is snapshotted.
  *
  * @see getSidebarFromIntermediateSidebar
  */
@@ -387,7 +389,10 @@ export function getSidebar(pathname: string, locale: string | undefined): Sideba
 		intermediateSidebars.set(locale, intermediateSidebar);
 	}
 	setIntermediateSidebarCurrentEntry(intermediateSidebar, pathname, locale);
-	return intermediateSidebar;
+	// Return a deep copy so that each page owns its sidebar: the shared intermediate sidebar is
+	// mutated again by the next `getSidebar()` call, which can happen before the current request
+	// has finished using its route data when pages are rendered on demand.
+	return klona(intermediateSidebar);
 }
 
 /** Get the sidebar for the current page using the specified sidebar config. */

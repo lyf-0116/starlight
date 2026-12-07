@@ -170,6 +170,53 @@ describe('getSidebar', () => {
 
 		getLocaleRoutes.mockRestore();
 	});
+
+	test('keeps current page markers isolated between concurrent same-locale requests', () => {
+		// Simulate concurrent on-demand requests for pages in the same locale: both sidebars are
+		// generated before either request has finished rendering its route data.
+		const sidebarA = getSidebar('/environmental-impact/', undefined);
+		const sidebarB = getSidebar('/guides/authoring-content/', undefined);
+
+		const currentA = flattenSidebar(sidebarA).filter((item) => item.isCurrent);
+		const currentB = flattenSidebar(sidebarB).filter((item) => item.isCurrent);
+
+		expect(currentA.map((item) => item.href)).toEqual(['/environmental-impact/']);
+		expect(currentB.map((item) => item.href)).toEqual(['/guides/authoring-content/']);
+	});
+
+	test('keeps current page markers isolated between three concurrent same-locale requests', () => {
+		const sidebarA = getSidebar('/', undefined);
+		const sidebarB = getSidebar('/environmental-impact/', undefined);
+		const sidebarC = getSidebar('/guides/authoring-content/', undefined);
+
+		expect(
+			flattenSidebar(sidebarA)
+				.filter((item) => item.isCurrent)
+				.map((item) => item.href)
+		).toEqual(['/']);
+		expect(
+			flattenSidebar(sidebarB)
+				.filter((item) => item.isCurrent)
+				.map((item) => item.href)
+		).toEqual(['/environmental-impact/']);
+		expect(
+			flattenSidebar(sidebarC)
+				.filter((item) => item.isCurrent)
+				.map((item) => item.href)
+		).toEqual(['/guides/authoring-content/']);
+	});
+
+	test('returns identical sidebars for serial and interleaved requests', () => {
+		const serialA = getSidebar('/environmental-impact/', undefined);
+		const serialB = getSidebar('/guides/authoring-content/', undefined);
+
+		// Interleave a second round of requests for the same pages.
+		const interleavedA = getSidebar('/environmental-impact/', undefined);
+		const interleavedB = getSidebar('/guides/authoring-content/', undefined);
+
+		expect(interleavedA).toEqual(serialA);
+		expect(interleavedB).toEqual(serialB);
+	});
 });
 
 describe('root autogeneration', () => {
